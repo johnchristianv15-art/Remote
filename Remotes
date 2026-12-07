@@ -1,0 +1,319 @@
+--[[
+    Remote Inspector & Custom Button Creator - Fixed GUI
+    For Delta Executor - Use Responsibly
+]]
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+-- Create Main GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "RemoteInspectorGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Track created buttons
+local createdButtons = {}
+local isMinimized = false
+
+-- Main Frame
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 250, 0, 400)
+MainFrame.Position = UDim2.new(0, 20, 0, 20)
+MainFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+MainFrame.BackgroundTransparency = 0.1
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.ZIndex = 1
+MainFrame.Parent = ScreenGui
+
+-- UI Corner
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 12)
+UICorner.Parent = MainFrame
+
+-- UI Stroke
+local UIStroke = Instance.new("UIStroke")
+UIStroke.Color = Color3.fromRGB(0, 170, 255)
+UIStroke.Thickness = 2
+UIStroke.Transparency = 0.5
+UIStroke.Parent = MainFrame
+
+-- Title Bar (Make it clickable)
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 40)
+TitleBar.Position = UDim2.new(0, 0, 0, 0)
+TitleBar.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+TitleBar.BackgroundTransparency = 0.2
+TitleBar.BorderSizePixel = 0
+TitleBar.ZIndex = 2
+TitleBar.Parent = MainFrame
+
+local UICorner2 = Instance.new("UICorner")
+UICorner2.CornerRadius = UDim.new(0, 12)
+UICorner2.Parent = TitleBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -40, 1, 0)
+TitleLabel.Position = UDim2.new(0, 10, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "Remote Inspector"
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextSize = 14
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.ZIndex = 3
+TitleLabel.Parent = TitleBar
+
+-- Minimize Button (Higher z-index, proper position)
+local MinimizeButton = Instance.new("TextButton")
+MinimizeButton.Size = UDim2.new(0, 30, 0, 30)
+MinimizeButton.Position = UDim2.new(1, -35, 0, 5)
+MinimizeButton.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
+MinimizeButton.BackgroundTransparency = 0.2
+MinimizeButton.Text = "−"
+MinimizeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinimizeButton.TextSize = 18
+MinimizeButton.Font = Enum.Font.GothamBold
+MinimizeButton.ZIndex = 4
+MinimizeButton.AutoButtonColor = true
+MinimizeButton.Parent = TitleBar
+
+local UICorner3 = Instance.new("UICorner")
+UICorner3.CornerRadius = UDim.new(0, 8)
+UICorner3.Parent = MinimizeButton
+
+-- Content Frame (Everything below title bar)
+local ContentFrame = Instance.new("Frame")
+ContentFrame.Size = UDim2.new(1, 0, 1, -40)
+ContentFrame.Position = UDim2.new(0, 0, 0, 40)
+ContentFrame.BackgroundTransparency = 1
+ContentFrame.ZIndex = 2
+ContentFrame.Parent = MainFrame
+
+-- Search Bar
+local SearchBar = Instance.new("TextBox")
+SearchBar.Size = UDim2.new(1, -20, 0, 30)
+SearchBar.Position = UDim2.new(0, 10, 0, 10)
+SearchBar.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+SearchBar.BackgroundTransparency = 0.3
+SearchBar.PlaceholderText = "Search remotes..."
+SearchBar.Text = ""
+SearchBar.TextColor3 = Color3.fromRGB(255, 255, 255)
+SearchBar.TextSize = 12
+SearchBar.Font = Enum.Font.Gotham
+SearchBar.ZIndex = 3
+SearchBar.Parent = ContentFrame
+
+local UICorner4 = Instance.new("UICorner")
+UICorner4.CornerRadius = UDim.new(0, 8)
+UICorner4.Parent = SearchBar
+
+-- Remote List Frame
+local RemoteListFrame = Instance.new("ScrollingFrame")
+RemoteListFrame.Size = UDim2.new(1, -20, 1, -50)
+RemoteListFrame.Position = UDim2.new(0, 10, 0, 45)
+RemoteListFrame.BackgroundTransparency = 1
+RemoteListFrame.ScrollBarThickness = 5
+RemoteListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+RemoteListFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+RemoteListFrame.ZIndex = 3
+RemoteListFrame.Parent = ContentFrame
+
+-- Function to find all remotes
+local function FindRemotes(parent, results)
+    for _, child in ipairs(parent:GetChildren()) do
+        if child:IsA("RemoteEvent") or child:IsA("RemoteFunction") or child:IsA("UnreliableRemoteEvent") then
+            table.insert(results, child)
+        end
+        if #child:GetChildren() > 0 then
+            FindRemotes(child, results)
+        end
+    end
+end
+
+-- Function to fire remote with arguments
+local function FireRemote(remote)
+    if remote:IsA("RemoteEvent") or remote:IsA("UnreliableRemoteEvent") then
+        remote:FireServer()
+        print("[Remote Fired]:", remote.Name)
+    elseif remote:IsA("RemoteFunction") then
+        remote:InvokeServer()
+        print("[Remote Invoked]:", remote.Name)
+    end
+end
+
+-- Function to create custom button
+local function CreateCustomButton(remote)
+    -- Check if button already exists
+    if createdButtons[remote] then
+        -- Toggle off - remove the button
+        createdButtons[remote]:Destroy()
+        createdButtons[remote] = nil
+        print("[Button Removed]:", remote.Name)
+        return
+    end
+    
+    -- Create new button
+    local CustomButton = Instance.new("TextButton")
+    CustomButton.Size = UDim2.new(0, 120, 0, 40)
+    CustomButton.Position = UDim2.new(0, math.random(100, 500), 0, math.random(100, 300))
+    CustomButton.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+    CustomButton.BackgroundTransparency = 0.2
+    CustomButton.Text = remote.Name
+    CustomButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    CustomButton.TextSize = 12
+    CustomButton.Font = Enum.Font.GothamBold
+    CustomButton.Draggable = true
+    CustomButton.Active = true
+    CustomButton.ZIndex = 5
+    CustomButton.Parent = ScreenGui
+    
+    -- UI Elements for custom button
+    local CustomCorner = Instance.new("UICorner")
+    CustomCorner.CornerRadius = UDim.new(0, 10)
+    CustomCorner.Parent = CustomButton
+    
+    local CustomStroke = Instance.new("UIStroke")
+    CustomStroke.Color = Color3.fromRGB(255, 255, 255)
+    CustomStroke.Thickness = 1
+    CustomStroke.Transparency = 0.5
+    CustomStroke.Parent = CustomButton
+    
+    -- Store reference
+    createdButtons[remote] = CustomButton
+    
+    -- Fire remote on click
+    CustomButton.MouseButton1Click:Connect(function()
+        FireRemote(remote)
+    end)
+    
+    -- Delete button with right click
+    CustomButton.MouseButton2Click:Connect(function()
+        CustomButton:Destroy()
+        createdButtons[remote] = nil
+        print("[Button Deleted]:", remote.Name)
+    end)
+    
+    print("[Button Created]:", remote.Name)
+end
+
+-- Populate remote list
+local function RefreshRemoteList(searchText)
+    RemoteListFrame:ClearAllChildren()
+    
+    local remotes = {}
+    FindRemotes(game, remotes)
+    
+    local yPos = 0
+    for _, remote in ipairs(remotes) do
+        local remoteName = remote.Name
+        
+        -- Filter by search
+        if searchText and #searchText > 0 then
+            if not string.find(remoteName:lower(), searchText:lower()) then
+                continue
+            end
+        end
+        
+        -- Create remote button
+        local RemoteButton = Instance.new("TextButton")
+        RemoteButton.Size = UDim2.new(1, -10, 0, 30)
+        RemoteButton.Position = UDim2.new(0, 5, 0, yPos)
+        RemoteButton.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+        RemoteButton.BackgroundTransparency = 0.3
+        RemoteButton.Text = remoteName
+        RemoteButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+        RemoteButton.TextSize = 12
+        RemoteButton.Font = Enum.Font.Gotham
+        RemoteButton.ZIndex = 4
+        RemoteButton.AutoButtonColor = true
+        RemoteButton.Parent = RemoteListFrame
+        
+        local UICorner5 = Instance.new("UICorner")
+        UICorner5.CornerRadius = UDim.new(0, 6)
+        UICorner5.Parent = RemoteButton
+        
+        -- Create/toggle button when clicked
+        RemoteButton.MouseButton1Click:Connect(function()
+            CreateCustomButton(remote)
+        end)
+        
+        yPos += 35
+    end
+    
+    RemoteListFrame.CanvasSize = UDim2.new(0, 0, 0, yPos)
+end
+
+-- Connect search bar
+SearchBar:GetPropertyChangedSignal("Text"):Connect(function()
+    RefreshRemoteList(SearchBar.Text)
+end)
+
+-- Minimize functionality with better click handling
+MinimizeButton.MouseButton1Click:Connect(function()
+    isMinimized = not isMinimized
+    
+    if isMinimized then
+        -- Minimize
+        MainFrame:TweenSize(UDim2.new(0, 250, 0, 40), "Out", "Quad", 0.3)
+        ContentFrame.Visible = false
+        MinimizeButton.Text = "+"
+        print("[GUI Minimized]")
+    else
+        -- Maximize
+        MainFrame:TweenSize(UDim2.new(0, 250, 0, 400), "Out", "Quad", 0.3)
+        ContentFrame.Visible = true
+        MinimizeButton.Text = "−"
+        print("[GUI Maximized]")
+    end
+end)
+
+-- Also make the title bar clickable to minimize
+TitleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        -- Small delay to allow dragging
+        task.wait(0.2)
+        if not isMinimized then
+            -- Only minimize if not dragging
+            if not MainFrame.Dragging then
+                isMinimized = true
+                MainFrame:TweenSize(UDim2.new(0, 250, 0, 40), "Out", "Quad", 0.3)
+                ContentFrame.Visible = false
+                MinimizeButton.Text = "+"
+                print("[GUI Minimized]")
+            end
+        end
+    end
+end)
+
+-- Initial refresh
+RefreshRemoteList("")
+
+-- Notification
+local Notification = Instance.new("TextLabel")
+Notification.Size = UDim2.new(0, 300, 0, 50)
+Notification.Position = UDim2.new(0.5, -150, 0, 20)
+Notification.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+Notification.BackgroundTransparency = 0.3
+Notification.Text = "Remote Inspector Loaded!\nClick a remote to create/toggle button"
+Notification.TextColor3 = Color3.fromRGB(255, 255, 255)
+Notification.TextSize = 12
+Notification.Font = Enum.Font.Gotham
+Notification.ZIndex = 10
+Notification.Parent = ScreenGui
+
+local NotificationCorner = Instance.new("UICorner")
+NotificationCorner.CornerRadius = UDim.new(0, 10)
+NotificationCorner.Parent = Notification
+
+task.wait(3)
+Notification:TweenSize(UDim2.new(0, 0, 0, 0), "In", "Quad", 0.5)
+task.wait(0.5)
+Notification:Destroy()
+
+print("[Remote Inspector] Loaded successfully!")
