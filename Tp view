@@ -1,0 +1,177 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local mouse = player:GetMouse()
+
+-- Create ScreenGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "TeleportAndViewGui"
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+-- Helper function to create draggable buttons
+local function createDraggableButton(name, text, position)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Text = text
+    button.Size = UDim2.new(0, 80, 0, 25)
+    button.Position = position
+    button.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Font = Enum.Font.SourceSans
+    button.TextSize = 14
+    button.BorderSizePixel = 0
+    button.ZIndex = 10
+
+    -- Make button draggable
+    local dragging = false
+    local dragInput, mousePos, framePos
+
+    local function update(input)
+        local delta = input.Position - mousePos
+        button.Position = UDim2.new(
+            0, 
+            math.clamp(framePos.X + delta.X, 0, workspace.CurrentCamera.ViewportSize.X - button.AbsoluteSize.X),
+            0, 
+            math.clamp(framePos.Y + delta.Y, 0, workspace.CurrentCamera.ViewportSize.Y - button.AbsoluteSize.Y)
+        )
+    end
+
+    button.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            mousePos = input.Position
+            framePos = button.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    button.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            update(input)
+        end
+    end)
+
+    button.Parent = screenGui
+    return button
+end
+
+local teleportButton = createDraggableButton("TeleportButton", "Teleport", UDim2.new(0, 10, 0, 10))
+local viewToggleButton = createDraggableButton("ViewToggleButton", "View Player", UDim2.new(0, 100, 0, 10))
+
+-- Teleport function
+teleportButton.MouseButton1Click:Connect(function()
+    local camera = workspace.CurrentCamera
+    local origin = camera.CFrame.Position
+    local direction = camera.CFrame.LookVector * 5000
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterDescendantsInstances = {player.Character}
+    raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+    raycastParams.IgnoreWater = true
+
+    local result = workspace:Raycast(origin, direction, raycastParams)
+    if result and result.Position then
+        -- Check if the position is above the void (Y > -1000 as safe ground heuristic)
+        if result.Position.Y > -1000 then
+            local rootPart = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+            if rootPart then
+                rootPart.CFrame = CFrame.new(result.Position + Vector3.new(0, 3, 0)) -- teleport directly above the hit position
+            end
+        else
+            -- Do nothing if it hits below void threshold
+        end
+    else
+        -- If no hit, do nothing
+    end
+end)
+
+-- View / Unview nearest player setup
+local viewing = false
+local viewedPlayer = nil
+local camera = workspace.CurrentCamera
+local defaultFOV = camera.FieldOfView
+local zoomStep = 5
+local minFOV = 20
+local maxFOV = 70
+
+-- Function to find nearest player to camera look direction
+local function getNearestPlayerToLook()
+    local origin = camera.CFrame.Position
+    local direction = camera.CFrame.LookVector
+    local maxDistance = 1e5 -- 100000 studs max search distance
+    local closestPlayer = nil
+    local closestAngle = math.rad(20) -- max angle difference (20 degrees cone)
+
+    for _, plr in pairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") and plr.Character:FindFirstChild("Humanoid") and plr.Character.Humanoid.Health > 0 then
+            local targetPos = plr.Character.HumanoidRootPart.Position
+            local toTarget = (targetPos - origin).Unit
+            local angle = math.acos(direction:Dot(toTarget))
+            local distance = (targetPos - origin).Magnitude
+            if angle <= closestAngle and distance <= maxDistance then
+                closestAngle = angle
+                closestPlayer = plr
+            end
+        end
+    end
+    return closestPlayer
+end
+
+local function startViewing(plr)
+    if not plr or not plr.Character or not plr.Character:FindFirstChild("HumanoidRootPart") then return end
+    viewedPlayer = plr
+    viewing = true
+    camera.CameraType = Enum.CameraType.Scriptable
+    camera.FieldOfView = defaultFOV
+end
+
+local function stopViewing()
+    viewing = false
+    viewedPlayer = nil
+    camera.CameraType = Enum.CameraType.Custom
+    camera.FieldOfView = defaultFOV
+end
+
+viewToggleButton.MouseButton1Click:Connect(function()
+    if viewing then
+        stopViewing()
+        viewToggleButton.Text = "View Player"
+    else
+        local targetPlr = getNearestPlayerToLook()
+        if targetPlr then
+            startViewing(targetPlr)
+            viewToggleButton.Text = "Unview"
+        end
+    end
+end)
+
+-- Zoom in/out controls while viewing (using mouse wheel)
+UserInputService.InputChanged:Connect(function(input, gameProcessedEvent)
+    if viewing and input.UserInputType == Enum.UserInputType.MouseWheel then
+        local newFOV = math.clamp(camera.FieldOfView - (input.Position.Z * zoomStep), minFOV, maxFOV)
+        camera.FieldOfView = newFOV
+    end
+end)
+
+-- Update camera position to viewed player every frame if viewing
+RunService.RenderStepped:Connect(function()
+    if viewing and viewedPlayer and viewedPlayer.Character and viewedPlayer.Character:FindFirstChild("HumanoidRootPart") then
+        local targetCFrame = viewedPlayer.Character.HumanoidRootPart.CFrame * CFrame.new(0, 2, 6)
+        camera.CFrame = CFrame.new(targetCFrame.Position, viewedPlayer.Character.HumanoidRootPart.Position)
+    elseif viewing then
+        -- If viewedPlayer lost, stop viewing
+        stopViewing()
+        viewToggleButton.Text = "View Player"
+    end
+end)
