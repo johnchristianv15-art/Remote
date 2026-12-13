@@ -1,0 +1,136 @@
+-- Serviços necessários
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+
+-- Guarda a posição fixa do personagem
+local fixedPosition = humanoidRootPart.Position
+local isLockActive = false
+
+-- Função que prende o personagem na posição fixa
+local function lockPosition()
+    fixedPosition = humanoidRootPart.Position
+    isLockActive = true
+end
+
+-- Função que libera o personagem
+local function unlockPosition()
+    isLockActive = false
+end
+
+-- Loop para manter a posição fixa
+RunService.RenderStepped:Connect(function()
+    if isLockActive then
+        -- Define CFrame diretamente para evitar movimento
+        humanoidRootPart.CFrame = CFrame.new(fixedPosition)
+        -- Zera velocidade para prevenir interferências físicas
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid.WalkSpeed = 0
+            humanoid.JumpPower = 0
+        end
+    else
+        -- Garante que o personagem volte a poder andar caso desbloqueado
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            if humanoid.WalkSpeed == 0 then
+                humanoid.WalkSpeed = 16 -- Valor padrão
+            end
+            if humanoid.JumpPower == 0 then
+                humanoid.JumpPower = 50 -- Valor padrão
+            end
+        end
+    end
+end)
+
+-- Detecta teleports forçados (ex: por SetPrimaryPartCFrame)
+local lastPosition = humanoidRootPart.Position
+RunService.Heartbeat:Connect(function()
+    if isLockActive then
+        local currentPosition = humanoidRootPart.Position
+        -- Se posição mudou significativamente (diferença > 1), trata como teleport
+        if (currentPosition - fixedPosition).Magnitude > 1 then
+            humanoidRootPart.CFrame = CFrame.new(fixedPosition) -- volta para a posição fixa
+        end
+        lastPosition = currentPosition
+    end
+end)
+
+-- GUI para botão móvel
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "LockPositionGUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+local button = Instance.new("TextButton")
+button.Name = "LockToggleButton"
+button.Text = "O"
+button.Font = Enum.Font.SourceSansBold
+button.TextSize = 20
+button.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+button.TextColor3 = Color3.new(1, 1, 1)
+button.Size = UDim2.new(0, 30, 0, 30)
+button.Position = UDim2.new(0, 10, 0.5, -15) -- Inicial: esquerda meio da tela
+button.BackgroundTransparency = 0.3
+button.AutoButtonColor = false
+button.ZIndex = 10
+button.Parent = screenGui
+
+-- Variáveis para mover o botão
+local dragging = false
+local dragInput
+local dragStart
+local startPos
+
+local function update(input)
+    local delta = input.Position - dragStart
+    button.Position = UDim2.new(
+        math.clamp(startPos.X.Scale, 0, 1),
+        math.clamp(startPos.X.Offset + delta.X, 0, workspace.CurrentCamera.ViewportSize.X - button.AbsoluteSize.X),
+        math.clamp(startPos.Y.Scale, 0, 1),
+        math.clamp(startPos.Y.Offset + delta.Y, 0, workspace.CurrentCamera.ViewportSize.Y - button.AbsoluteSize.Y)
+    )
+end
+
+button.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = button.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+button.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        update(input)
+    end
+end)
+
+-- Alterna o estado do lock ao clicar no botão
+button.MouseButton1Click:Connect(function()
+    if isLockActive then
+        unlockPosition()
+        button.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+        button.TextColor3 = Color3.new(1, 1, 1)
+    else
+        lockPosition()
+        button.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
+        button.TextColor3 = Color3.new(1, 1, 1)
+    end
+end)
