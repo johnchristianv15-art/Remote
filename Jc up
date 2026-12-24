@@ -1,0 +1,186 @@
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
+local player = Players.LocalPlayer
+local character = nil
+local humanoidRootPart = nil
+local camera = workspace.CurrentCamera
+local gui = nil
+local teleported = false
+local originalPosition = nil
+local originalCameraCFrame = nil
+local baseplate = nil
+
+-- Create Transparent Baseplate
+local function createBaseplate()
+    local part = Instance.new("Part")
+    part.Name = "AirWalkBaseplate"
+    part.Anchored = true
+    part.CanCollide = true
+    part.Size = Vector3.new(512, 1, 512)
+    part.Position = Vector3.new(0, 1500, 0)
+    part.Transparency = 1
+    part.Parent = workspace
+    return part
+end
+
+-- Ensure the Baseplate exists and is parented
+local function ensureBaseplate()
+    if baseplate and baseplate.Parent then
+        return baseplate
+    else
+        baseplate = createBaseplate()
+        return baseplate
+    end
+end
+
+-- Create GUI Button
+local function createButton()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "TeleportToggleGui"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = player:WaitForChild("PlayerGui")
+
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0, 40, 0, 20)
+    button.Position = UDim2.new(0, 10, 0, 10)
+    button.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    button.TextColor3 = Color3.new(1,1,1)
+    button.Text = "Fly"
+    button.Font = Enum.Font.SourceSans
+    button.TextSize = 16
+    button.Parent = screenGui
+
+    return screenGui, button
+end
+
+-- Get character and HumanoidRootPart safely
+local function updateCharacter()
+    character = player.Character or player.CharacterAdded:Wait()
+    humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+end
+
+-- Teleport player up and enable walk on air
+local function teleportUp()
+    updateCharacter()
+    if not humanoidRootPart then return end
+
+    -- Save original position and camera
+    originalPosition = humanoidRootPart.Position
+    originalCameraCFrame = camera.CFrame
+
+    -- Ensure baseplate
+    local plate = ensureBaseplate()
+
+    -- Move baseplate to correct height (in case removed)
+    plate.Position = Vector3.new(0, 1500, 0)
+
+    -- Teleport HumanoidRootPart above baseplate, centered on XZ original position
+    humanoidRootPart.CFrame = CFrame.new(originalPosition.X, plate.Position.Y + 3, originalPosition.Z)
+
+    -- Prevent fall by setting Humanoid.PlatformStand false and HumanoidRootPart velocity zero
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        humanoid.PlatformStand = false
+        humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false) -- try disable falling down state
+    end
+
+    -- Add a BodyVelocity to keep the player hovering and allow smooth walking on air
+    local bodyVelocity = humanoidRootPart:FindFirstChild("AirWalkVelocity")
+    if not bodyVelocity then
+        bodyVelocity = Instance.new("BodyVelocity")
+        bodyVelocity.Name = "AirWalkVelocity"
+        bodyVelocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        bodyVelocity.Velocity = Vector3.new(0,0,0)
+        bodyVelocity.Parent = humanoidRootPart
+    end
+
+    teleported = true
+end
+
+-- Return player to original position
+local function teleportDown()
+    if not originalPosition then return end
+    updateCharacter()
+    if not humanoidRootPart then return end
+
+    -- Remove BodyVelocity if exists
+    local bodyVelocity = humanoidRootPart:FindFirstChild("AirWalkVelocity")
+    if bodyVelocity then
+        bodyVelocity:Destroy()
+    end
+
+    -- Restore position
+    humanoidRootPart.CFrame = CFrame.new(originalPosition)
+
+    teleported = false
+end
+
+-- Maintain camera CFrame to original ground position while player walks in air
+local function maintainCamera()
+    if teleported and originalCameraCFrame then
+        -- Allow player to rotate and zoom normally, so we update only CFrame's position (Keep Y from originalCameraCFrame)
+        local camCF = camera.CFrame
+        local lookVector = camCF.LookVector
+        local upVector = camCF.UpVector
+        local rightVector = camCF.RightVector
+        local origPos = originalCameraCFrame.Position
+        -- Reconstruct camera CFrame at original XY, but keep rotation from current camera for freedom to look around and zoom
+        local newCF = CFrame.new(origPos) * CFrame.fromMatrix(Vector3.new(), rightVector, upVector, -lookVector)
+        camera.CFrame = newCF
+    end
+end
+
+-- Update walking on air by syncing BodyVelocity to humanoid movement inputs
+local function updateAirWalk()
+    if not teleported then return end
+    updateCharacter()
+    if not humanoidRootPart then return end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return end
+
+    local bodyVelocity = humanoidRootPart:FindFirstChild("AirWalkVelocity")
+    if not bodyVelocity then return end
+
+    -- Get movement direction and speed from Humanoid.MoveDirection and Humanoid.WalkSpeed
+    local moveDir = humanoid.MoveDirection
+    local speed = humanoid.WalkSpeed or 16
+
+    -- Calculate velocity vector on XZ plane only (Y=0 to not fall/fly up/down)
+    local velocity = Vector3.new(moveDir.X, 0, moveDir.Z) * speed
+    bodyVelocity.Velocity = velocity
+end
+
+-- Initialize GUI and connections
+local screenGui, button = nil, nil
+local function init()
+    updateCharacter()
+    screenGui, button = createButton()
+
+    button.MouseButton1Click:Connect(function()
+        if not teleported then
+            teleportUp()
+        else
+            teleportDown()
+        end
+    end)
+
+    -- Update loop to maintain camera and airwalk velocity
+    RunService.RenderStepped:Connect(function()
+        if teleported then
+            maintainCamera()
+            updateAirWalk()
+        end
+    end)
+end
+
+-- Reapply on CharacterAdded to prevent losing functionality on death/reset
+player.CharacterAdded:Connect(function()
+    wait(1) -- small delay to ensure character loaded
+    updateCharacter()
+end)
+
+-- Start script
+init()
